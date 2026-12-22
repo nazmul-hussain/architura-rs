@@ -1,0 +1,29 @@
+[package]
+name = "architura"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A live, animated map of any system's architecture, drawn from its logs. One program, no dependencies."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nazmul-hussain/architura-rs"
+readme = "README.md"
+keywords = ["logs", "tracing", "observability", "architecture", "monitoring"]
+categories = ["command-line-utilities", "development-tools::debugging", "visualization"]
+include = ["/src", "/public", "/schema", "/tests", "/examples", "/docs/*.md", "/README.md", "/CHANGELOG.md", "/FORMAT.md", "/LICENSE-*"]
+
+# Only Rust's standard library.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+type_complexity = "allow"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = true
+strip = true

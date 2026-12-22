@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architura</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%2327c281' opacity='.35'/><circle cx='16' cy='16' r='8' fill='%2327c281'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1><a href="../../" title="All systems">Architura</a></h1>
+  <select id="system" aria-label="System"></select>
+  <p id="status" role="status">Reading the logs…</p>
+  <ul id="sources" aria-label="Log sources"></ul>
+  <form id="range" aria-label="Range of time">
+    <button type="button" id="live" aria-pressed="true">Live</button>
+    <input type="datetime-local" name="from" aria-label="From" required> <span>to</span>
+    <input type="datetime-local" name="to" aria-label="To" required>
+    <button id="show" aria-pressed="false">Show</button>
+  </form>
+  <div class="modes" role="group" aria-label="View">
+    <button id="follow" aria-pressed="true">Follow live</button>
+    <button id="health" aria-pressed="false">Overall health</button>
+  </div>
+</header>
+<main>
+  <aside id="left" aria-label="What happened">
+    <div class="filters" id="filters" role="group" aria-label="Filter"></div>
+    <ol id="list"></ol>
+  </aside>
+  <section id="stage" aria-label="Architecture">
+    <div id="headline"><h2 id="title">Nothing selected</h2><p id="sub"></p></div>
+    <div id="mapwrap"><svg id="map" role="img" aria-label="Architecture with the selected request moving through it"></svg></div>
+    <div id="hello" hidden>
+      <h3>Nothing yet</h3>
+      <p id="nothing">Use your system and its requests show up here.</p>
+      <p>Programs and log tools can send to this system. OpenTelemetry, with no code change:</p><pre id="otel"></pre>
+      <p>Steps as JSON, from any language:</p><pre id="post"></pre>
+      <p>More log files, containers or log servers are added on <a href="../../">the first page</a>.</p>
+    </div>
+    <div id="transport">
+      <div id="buttons">
+        <button id="restart" title="Back to the start (Home)" aria-label="Back to the start">⏮</button>
+        <button id="prev" title="Previous step (left arrow)" aria-label="Previous step">◀</button>
+        <button id="play" title="Play or pause (space)">Play</button>
+        <button id="next" title="Next step (right arrow)" aria-label="Next step">▶</button>
+        <label>Speed <select id="speed"><option value="0.05">1/20</option><option value="0.1">1/10</option><option value="0.25">1/4</option><option value="0.5">1/2</option><option value="1" selected>Real time</option><option value="3">3×</option></select></label>
+        <label><input type="checkbox" id="stopon" checked> Pause on error</label>
+        <output id="clock">0 ms</output>
+      </div>
+      <div id="track" role="slider" tabindex="0" aria-label="Position in the request" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="segs"></div><div id="head"></div></div>
+    </div>
+  </section>
+  <aside id="right">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="t-steps" aria-selected="true" aria-controls="steps">Steps</button><button role="tab" id="t-logs" aria-selected="false" aria-controls="logs">Logs</button><button role="tab" id="t-prod" aria-selected="false" aria-controls="prod">For production</button><button role="tab" id="t-brake" aria-selected="false" aria-controls="brake">Brake</button><button role="tab" id="t-look" aria-selected="false" aria-controls="look">Customize</button>
+    </div>
+    <div id="steps" role="tabpanel" aria-labelledby="t-steps"></div>
+    <div id="logs" role="tabpanel" aria-labelledby="t-logs" hidden></div>
+    <div id="prod" role="tabpanel" aria-labelledby="t-prod" hidden></div>
+    <div id="brake" role="tabpanel" aria-labelledby="t-brake" hidden>
+      <h3>Slow down the real system</h3>
+      <p>Holds every turn before the chosen step, up to 5 seconds each, while this page is open. The visitor waits too. Hold times are left out of the scores.</p>
+      <p id="brakeoff" class="note"></p>
+      <form id="brakeform"></form>
+    </div>
+    <div id="look" role="tabpanel" aria-labelledby="t-look" hidden>
+      <h3>Make the map yours</h3>
+      <p>Drag blocks to place them. Select one to name it and set its limits.</p>
+      <form id="lookform" hidden>
+        <p>Block <b id="lookid"></b></p>
+        <label>Name <input name="name" maxlength="60"></label>
+        <label>Description <input name="role" maxlength="60"></label>
+        <label>Green up to (ms) <input name="good" type="number" min="1"></label>
+        <label>Red from (ms) <input name="bad" type="number" min="2"></label>
+        <div class="row"><button>Save</button><button type="button" id="hide">Hide block</button><output id="saved"></output></div>
+      </form>
+      <div id="hiddenlist"></div>
+      <button type="button" id="resetlook">Reset the map</button>
+    </div>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

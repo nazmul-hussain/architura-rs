@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Architura step, version 1",
+  "description": "One piece of work that one block did for one request. Fields that are not listed here are ignored.",
+  "type": "object",
+  "required": ["trace"],
+  "properties": {
+    "v": { "const": 1, "description": "Version of the format. Left out, it is 1." },
+    "trace": { "type": "string", "minLength": 1, "maxLength": 128, "description": "The request this step belongs to. The same in every service that works on it." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 120, "description": "What was done. The same words every time: 'GET /orders/:id', not 'GET /orders/1842'." },
+    "block": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Where it was done: a service, a database, a queue. Left out in a log line, it is the service that wrote the line." },
+    "kind": { "enum": ["server", "http", "db", "cache", "queue", "job", "ai", "default"], "description": "The sort of work. It sets the look and the limits." },
+    "ms": { "type": "number", "minimum": 0, "description": "How long it took, in milliseconds." },
+    "at": { "type": ["number", "string"], "format": "date-time", "description": "When it began: ISO 8601, or milliseconds since 1970. Left out, it ended when the line was written." },
+    "status": { "enum": ["ok", "error", "cancelled"], "description": "Left out, it is ok, or error when there is an 'error'." },
+    "error": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Why it failed, in a few words. No personal data." },
+    "detail": { "type": "string", "maxLength": 500, "description": "One more fact, such as 'HTTP 201' or '12 rows'." },
+    "step": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Id of this step, unique in its trace." },
+    "parent": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Id of the step that caused this one." },
+    "event": { "enum": ["start", "end"], "description": "Only for a step that is reported twice, to see it while it runs." }
+  },
+  "if": { "properties": { "event": { "const": "end" } }, "required": ["event"] },
+  "then": { "required": ["step"] },
+  "else": {
+    "required": ["name"],
+    "if": { "properties": { "event": { "const": "start" } }, "required": ["event"] },
+    "then": { "required": ["step"] },
+    "else": { "required": ["ms"] }
+  }
+}
