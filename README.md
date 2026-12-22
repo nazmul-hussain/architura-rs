@@ -6,10 +6,29 @@ drawn from the logs your system already writes.
 
 One program, written in Rust with nothing but the standard library.
 
-[![Choosing a system on the first page, a slow request, a refused one, the health of every block, and a day in the past](https://raw.githubusercontent.com/nazmul-hussain/architura-rs/main/docs/demo.gif)](https://github.com/nazmul-hussain/architura-rs#see-it-first)
+Recorded on the logs of a small shop in Docker Compose: nginx, a gateway, orders, payments, a catalog, a cart,
+receipts, Postgres and Redis, with a script that plays the customers. Nothing in it was changed for Architura.
 
-*Real logs of an OpenStack cloud, replayed: creating a VM, a message that was refused, and the health of every block. Then
-a small shop, on the day before.*
+**1. Say where the logs are, and watch.** A system is created on the first page from a Docker Compose project. Architura
+reads a sample, says what it understands, and draws the map. Requests then move through it as they happen.
+
+![Creating a system from a Docker Compose project, what Architura understands of its logs, and the live map](https://raw.githubusercontent.com/nazmul-hussain/architura-rs/main/docs/connect.gif)
+
+**2. Follow one request.** An order in slow motion, from the web page to the database and back, with the time of every
+step. Then an order that failed: it stops at the block where it failed, and the log lines it was made of are one click away.
+
+![An order in slow motion, an order that failed at payments, and its log lines](https://raw.githubusercontent.com/nazmul-hussain/architura-rs/main/docs/follow.gif)
+
+**3. See where it failed, and why.** A payment that timed out at the bank: the order stops at the payments block,
+marked "Stopped here", after 2.5 seconds. The log line that says so is marked. Then the advice for production: payments
+fail 7 of 65 calls, so they need an alert and a retry that is safe to repeat.
+
+![An order that failed at payments with HTTP 503, the log line that shows it, and the advice for production](https://raw.githubusercontent.com/nazmul-hussain/architura-rs/main/docs/failure.gif)
+
+**4. See the whole, and go back in time.** The health of every block over all requests, what to fix before production,
+and the requests of an earlier half hour.
+
+![The health of every block, advice for production, and a range of time in the past](https://raw.githubusercontent.com/nazmul-hussain/architura-rs/main/docs/health.gif)
 
 ## Start in one line
 
@@ -38,6 +57,8 @@ Or by hand:
 
     architura demo                # a small shop
     architura demo openstack      # the shop, and real logs of a cloud
+
+[![Real logs of an OpenStack cloud, replayed: creating a VM, a message that was refused, and the health of every block](https://raw.githubusercontent.com/nazmul-hussain/architura-rs/main/docs/demo.gif)](https://raw.githubusercontent.com/nazmul-hussain/architura-rs/main/docs/demo.gif)
 
 The cloud's logs (0.6 MB) are downloaded when the demo starts and are not part of Architura. They come from
 [Loghub](https://github.com/logpai/loghub), which is free for research and academic work: Zhu, He, He, Liu, Lyu. *Loghub: A Large

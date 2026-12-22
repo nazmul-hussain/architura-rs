@@ -169,7 +169,7 @@ fn command(o: Options) -> Result<ExitCode, String> {
         ["remove", id] => {
             let home = home(&o)?;
             if !saved(&home).iter().any(|s| s == id) {
-                return Err(format!("There is no system {id}. See: architura list"));
+                return Err(unknown(&home, id));
             }
             println!("Its folder is now {}", put_aside(&home, id, &home.join("systems").join(id))?);
         }
@@ -420,7 +420,10 @@ fn keep(o: &Options, name: Option<&str>, file: &Path) -> Result<ExitCode, String
 fn try_it(o: &Options, what: &str) -> Result<ExitCode, String> {
     let file = if what.ends_with(".toml") { PathBuf::from(what) } else { home(o)?.join("systems").join(what).join("architura.toml") };
     if !file.is_file() {
-        return Err(format!("There is no {}. See: architura list", if what.ends_with(".toml") { file.display().to_string() } else { format!("system {what}") }));
+        if what.ends_with(".toml") {
+            return Err(format!("There is no {}.", file.display()));
+        }
+        return Err(unknown(&home(o)?, what));
     }
     let mut config = Config::load(&file)?;
     config.folder = None; // nothing is saved, and nothing of the running one is touched
@@ -506,4 +509,15 @@ fn request_text(t: &Json) -> String {
         out += &format!("{head}  {took}{tail}\n");
     }
     out
+}
+
+/// Says that there is no such system, and which ones there are.
+fn unknown(home: &Path, id: &str) -> String {
+    let all = saved(home);
+    let like: Vec<&String> = all.iter().filter(|s| s.starts_with(id) || id.starts_with(s.as_str())).collect();
+    match (like.as_slice(), all.is_empty()) {
+        ([one], _) => format!("There is no system {id}. Did you mean {one}?"),
+        (_, true) => format!("There is no system {id}, nor any other yet. Add one: architura connect"),
+        _ => format!("There is no system {id}. There are: {}", all.join(", ")),
+    }
 }

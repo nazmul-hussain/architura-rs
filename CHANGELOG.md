@@ -11,6 +11,8 @@
 - A change to a config is in effect within a second, without a restart. Systems added or removed in the terminal
   appear on, and leave, the running page.
 - Rules can set a fixed `status` (`status = 402`) and `error`.
+- A removed system's folder is never made again, and a mistyped system name gets a suggestion.
+- Four animations at the top of the README, recorded on the logs of a shop in Docker Compose.
 
 ## 0.1.0
 

@@ -27,6 +27,8 @@ pub struct Db {
     full: Option<String>,
     /// day -> id -> what was saved last, so that logs that are read again are not saved again
     known: HashMap<String, HashMap<String, u64>>,
+    /// it was there at the start: if it is gone, the system was removed, and it is not made again
+    was_there: bool,
 }
 
 fn print_of(text: &str) -> u64 {
@@ -81,7 +83,8 @@ fn day_of(path: &Path) -> Option<(String, f64)> {
 
 impl Db {
     pub fn new(dir: impl Into<PathBuf>, keep_days: u32) -> Db {
-        Db { dir: dir.into(), keep_days, rounds: ROUNDS, full: None, known: HashMap::new() }
+        let dir = dir.into();
+        Db { was_there: dir.is_dir(), dir, keep_days, rounds: ROUNDS, full: None, known: HashMap::new() }
     }
 
     // -- users --------------------------------------------------------------------------------------
@@ -178,7 +181,7 @@ impl Db {
                 days.entry(name).or_default().push_str(&format!("{id} {text}\n"));
             }
         }
-        if days.is_empty() {
+        if days.is_empty() || (self.was_there && !self.dir.is_dir()) {
             return Ok(());
         }
         folder(&self.dir.join("days"))?;
