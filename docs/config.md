@@ -2,7 +2,18 @@
 
 Every system has a folder in `~/.architura/systems/` (or where `--home` or `ARCHITURA_HOME` says) with
 `architura.toml`. The first page, `architura connect` and `architura add` write it. Everything but `name` is optional.
-Restart Architura after a change. A key it does not know is an error, so a typing mistake is not overlooked.
+While Architura runs, a change is in effect within a second. A key it does not know is an error, so a typing mistake is
+not overlooked; `architura try <id>` shows it, and what the logs then give.
+
+The config can stay with the project instead, beside its code and adapter: `architura add my-shop ./architura.toml`, or
+`architura connect` in that folder. The system's own file then only says where it is:
+
+```toml
+name = 'My shop'
+use = '/home/me/shop/architura.toml'   # everything else is read from there; paths in it are relative to it
+```
+
+Beside `use`, only `name`, `hours`, `keep_days` and `[[logs]]` may be added.
 
 ```toml
 name = 'My shop'
@@ -33,6 +44,12 @@ as = 'shop'
 [[rules]]               # for log lines in a format of your own
 match = '^PAY (?<name>\w+) took (?<ms>\d+) result=(?<status>\d+)'
 from = 'payments'       # only lines of this service
+
+[[rules]]
+match = 'PAY declined after (?<ms>\d+)'
+from = 'payments'
+name = 'POST /charges'  # a fixed value
+status = 402            # a fixed status; error = 'declined' marks a failure without one
 
 [[rules]]
 match = 'heartbeat'
@@ -68,7 +85,7 @@ Files, Docker, Loki and Elasticsearch also give what was logged before. The othe
 ## Rules
 
 Named groups say what is what: `block`, `to`, `name`, `method`, `path`, `status`, `ms`, `seconds`, `error`, `trace`. The same names
-outside `match`, such as `block = 'payments'`, set a fixed value. Lookahead and backreferences are not supported.
+outside `match`, such as `block = 'payments'` or `status = 402`, set a fixed value; so do `kind` and `type` (`called`, `job` or `link`). Lookahead and backreferences are not supported.
 
 ## Files
 

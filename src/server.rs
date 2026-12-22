@@ -25,13 +25,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const MAX_BODY: usize = 8 << 20;
 const MAX_CONNECTIONS: usize = 500;
 const SESSION: Duration = Duration::from_secs(12 * 3600);
 const TRIES: u32 = 5;
 const PAUSE: Duration = Duration::from_secs(30);
+/// how often the folders of the systems are looked at
+const WATCH: Duration = Duration::from_secs(1);
 
 const FILES: [(&str, &str, &str); 8] = [
     ("home.html", "text/html", include_str!("../public/home.html")),
@@ -47,6 +49,12 @@ const FILES: [(&str, &str, &str); 8] = [
 struct Entry {
     id: String,
     system: Result<Arc<System>, String>,
+    /// the files of its config, and when they were changed
+    files: Vec<(PathBuf, Option<SystemTime>)>,
+    loaded: Instant,
+}
+fn changed(file: &Path) -> Option<SystemTime> {
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
 }
 struct Session {
     user: String,
@@ -131,6 +139,13 @@ impl Server {
             for id in saved(&h.dir) {
                 web.load(&id);
             }
+            let me = web.clone();
+            std::thread::spawn(move || {
+                while !me.stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(WATCH);
+                    me.look_for_changes();
+                }
+            });
         }
         let me = web.clone();
         std::thread::spawn(move || {
@@ -170,7 +185,7 @@ impl Server {
     pub fn add(&self, name: &str, config: Config) -> Result<Arc<System>, String> {
         let id = self.0.free_id(name);
         let system = System::start(&id, Config { name: config.name.clone().or_else(|| Some(name.into())), ..config })?;
-        lock(&self.0.systems).push(Entry { id, system: Ok(system.clone()) });
+        lock(&self.0.systems).push(Entry { id, system: Ok(system.clone()), files: vec![], loaded: Instant::now() });
         Ok(system)
     }
     /// A running system by its id.
@@ -229,15 +244,27 @@ impl Web {
             let mut all = lock(&self.systems);
             all.iter().position(|e| e.id == id).map(|i| all.remove(i))
         };
-        if let Some(Entry { system: Ok(s), .. }) = old {
-            s.stop();
-        }
-        let system = Config::load(&h.dir.join("systems").join(id).join("architura.toml")).and_then(|c| System::start(id, c));
-        if let Err(e) = &system {
+        let before = match old {
+            Some(Entry { system: Ok(s), .. }) => {
+                s.stop();
+                None
+            }
+            Some(Entry { system: Err(e), .. }) => Some(e),
+            None => None,
+        };
+        let path = h.dir.join("systems").join(id).join("architura.toml");
+        let first = changed(&path);
+        let config = Config::load(&path);
+        let files = config.as_ref().map_or_else(|_| vec![path.clone()], |c| c.files.clone());
+        let files = files.into_iter().enumerate().map(|(i, f)| (if i == 0 { first } else { changed(&f) }, f)).map(|(t, f)| (f, t)).collect();
+        let system = config.and_then(|c| System::start(id, c));
+        if let Err(e) = &system
+            && before.as_ref() != Some(e)
+        {
             eprintln!("{e}");
         }
         let mut all = lock(&self.systems);
-        all.push(Entry { id: id.into(), system });
+        all.push(Entry { id: id.into(), system, files, loaded: Instant::now() });
         all.sort_by(|a, b| a.id.cmp(&b.id));
     }
 
@@ -369,19 +396,35 @@ impl Web {
         }
         Ok(object! { "kept" => put_aside(&h.dir, &id, &dir)? })
     }
-    /// Systems that were added in the terminal meanwhile.
-    fn look_for_new(&self) {
+    /// Systems that were added or removed in the terminal meanwhile, and configs that were changed:
+    /// a change is in effect within a second, without a restart.
+    fn look_for_changes(&self) {
         let Some(h) = &self.home else { return };
         let Ok(_one) = h.changing.try_lock() else { return };
-        for id in saved(&h.dir) {
-            let known = lock(&self.systems).iter().any(|e| e.id == id);
-            if !known {
+        let ids = saved(&h.dir);
+        let gone: Vec<Entry> = {
+            let mut all = lock(&self.systems);
+            let (gone, kept) = std::mem::take(&mut *all).into_iter().partition(|e| !e.files.is_empty() && !ids.contains(&e.id)); // not those added by the program itself
+            *all = kept;
+            gone
+        };
+        for e in gone {
+            if let Ok(s) = e.system {
+                s.stop();
+            }
+        }
+        for id in ids {
+            let due = match lock(&self.systems).iter().find(|e| e.id == id) {
+                None => true,
+                Some(e) => e.files.iter().any(|(f, t)| changed(f) != *t) || (e.system.is_err() && e.loaded.elapsed() > 3 * WATCH),
+            };
+            if due {
                 self.load(&id);
             }
         }
     }
     fn list(&self) -> Json {
-        self.look_for_new();
+        self.look_for_changes();
         let all = lock(&self.systems);
         let one = |e: &Entry| match &e.system {
             Ok(s) => s.brief(),

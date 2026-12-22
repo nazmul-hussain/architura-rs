@@ -433,7 +433,7 @@ pub fn logs_text(s: &Source) -> String {
 
 /// The config of a system.
 pub fn config_text(name: &str, logs: &[Source], study: Option<&Study>) -> String {
-    let mut out = format!("# Written by Architura. Everything here can be changed; docs/config.md says what else fits in.\n# Restart Architura after a change.\n\nname = {}\n", quote(name));
+    let mut out = format!("# Written by Architura. Everything here can be changed; docs/config.md says what else fits in.\n# A change is in effect within a second.\n\nname = {}\n", quote(name));
     for l in logs {
         out += &format!("\n{}", logs_text(l));
     }

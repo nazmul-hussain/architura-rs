@@ -205,3 +205,46 @@ fn commands_say_what_is_wrong() {
     assert!(!run(&["check", "steps.log"]).0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_project_keeps_its_config_and_a_change_is_in_effect_at_once() {
+    let dir = folder("project");
+    let (home, project) = (dir.join("home"), dir.join("shop"));
+    std::fs::create_dir_all(&project).unwrap();
+    append(&project.join("api.log"), &(0..5).map(|n| line(now() - 60_000.0 + n as f64 * 1000.0, n)).collect::<String>());
+    let own = project.join("architura.toml");
+    std::fs::write(&own, "name = 'Shop'\n[[logs]]\nfrom = 'api.log'\nas = 'api'\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(BIN).args(args).arg("--home").arg(&home).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+    };
+    let (ok, said) = run(&["add", "Shop", "shop/architura.toml"]);
+    assert!(ok && said.contains("Added \"Shop\""), "{said}");
+    assert!(std::fs::read_to_string(home.join("systems/shop/architura.toml")).unwrap().contains("use = "));
+    let (ok, said) = run(&["try", "shop"]);
+    assert!(ok && said.starts_with("5 requests"), "{said}");
+    assert!(said.contains("api  GET /items/:id"), "{said}");
+    let (_, said) = run(&["try", "shop", "--json"]);
+    let found = Json::parse(&said).unwrap();
+    assert_eq!(found.get("requests").and_then(Json::num), Some(5.0));
+    assert_eq!(found.get("shown").unwrap().arr()[0].get("logs").unwrap().arr().len(), 1, "the lines it was made of");
+    let (ok, said) = run(&["guide"]);
+    assert!(ok && said.contains("**Rules**") && said.contains("architura try") && !said.contains("<!--"), "{said}");
+
+    let mut app = App::start(&["--home", home.to_str().unwrap()]);
+    let code = app.printed("#setup=").rsplit('=').next().unwrap().to_string();
+    assert_eq!(app.post("/api/setup", &format!(r#"{{"user":"a","password":"long enough","code":"{code}"}}"#)).0, 200);
+    wait("reading", || app.requests("/s/shop/api/state") == 5);
+    // the project changes its config: in effect without a restart
+    std::thread::sleep(Duration::from_millis(1100)); // a file system that keeps whole seconds
+    std::fs::write(&own, "name = 'Shop'\n[[logs]]\nfrom = 'api.log'\nas = 'api'\n[[rules]]\nmatch = '/items/3'\nskip = true\n").unwrap();
+    wait("the new rule", || app.requests("/s/shop/api/state") == 4);
+    // systems added and removed in the terminal while it runs
+    let names = |app: &App| app.get("/api/systems").1.get("systems").unwrap().arr().iter().filter_map(|s| s.get("id").and_then(Json::str).map(String::from)).collect::<Vec<_>>();
+    assert!(run(&["add", "other", "shop/api.log"]).0);
+    wait("the new system", || names(&app) == ["other", "shop"]);
+    assert!(run(&["remove", "other"]).0);
+    wait("the removed system", || names(&app) == ["shop"]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -157,6 +157,8 @@ pub struct Config {
     pub(crate) routes: Vec<String>,
     pub(crate) nodes: Json,
     pub(crate) limits: HashMap<String, Limit>,
+    /// The files it was read from: its own, and the one it names with `use`.
+    pub(crate) files: Vec<PathBuf>,
 }
 
 impl Default for Config {
@@ -174,6 +176,7 @@ impl Default for Config {
             routes: vec![],
             nodes: Json::Obj(vec![]),
             limits: HashMap::new(),
+            files: vec![],
         }
     }
 }
@@ -212,6 +215,21 @@ impl<'a> Table<'a> {
         self.list.first().map_or(Ok(()), |(k, _)| Err(self.wrong(k, "is not known")))
     }
 }
+/// `a/b/../c` is `a/c`, without asking the file system (which, on Windows, would give paths that not every program takes).
+fn tidy(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
 fn from_env(text: String) -> Result<String, String> {
     match text.strip_prefix('$') {
         Some(name) => std::env::var(name).map_err(|_| format!("the environment has no {name}")),
@@ -245,24 +263,45 @@ impl Config {
     }
     /// Reads a config file. Past days are kept beside it.
     pub fn load(path: &Path) -> Result<Config, String> {
+        Config::read(path, false)
+    }
+    fn read(path: &Path, named: bool) -> Result<Config, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let dir = path.parent().unwrap_or(Path::new("."));
-        Config::parse(&text, dir).map_err(|e| format!("{}: {e}", path.display()))
+        let mut c = Config::parse_in(&text, dir, named).map_err(|e| format!("{}: {e}", path.display()))?;
+        c.files.insert(0, path.into());
+        Ok(c)
     }
 
     /// Reads the text of a config. Paths in it are relative to `dir`.
+    ///
+    /// `use = '../shop/architura.toml'` takes everything from that file, such as the one a project keeps beside its code.
+    /// Then only `name`, `hours`, `keep_days` and `[[logs]]` may be added here.
     pub fn parse(text: &str, dir: &Path) -> Result<Config, String> {
+        Config::parse_in(text, dir, false)
+    }
+    fn parse_in(text: &str, dir: &Path, named: bool) -> Result<Config, String> {
         let all = crate::toml::parse(text)?;
         let mut top = Table::new("", &all)?;
-        let mut out = Config { folder: Some(dir.into()), ..Config::default() };
-        out.name = top.text("name")?;
+        let other = top.text("use")?;
+        if named && other.is_some() {
+            return Err("a file named by use cannot use another one".into());
+        }
+        let mut out = match &other {
+            Some(file) => Config { folder: Some(dir.into()), ..Config::read(&tidy(&dir.join(file)), true)? },
+            None => Config { folder: Some(dir.into()), ..Config::default() },
+        };
+        if let Some(name) = top.text("name")? {
+            out.name = Some(name);
+        }
         if let Some(n) = top.number("hours", 0.0, 1e6)? {
             out.hours = n;
         }
         if let Some(n) = top.number("keep_days", 0.0, 36_500.0)? {
             out.keep_days = n as u32;
         }
-        out.adapter = top.text("adapter")?.map(|command| Adapter::Program { command, dir: dir.into() });
+        let adapter = top.text("adapter")?;
+        out.adapter = adapter.map(|command| Adapter::Program { command, dir: dir.into() }).or(out.adapter);
         if let Some(r) = top.take("routes") {
             out.routes = r.arr().iter().filter_map(Json::str).map(String::from).collect();
         }
@@ -286,6 +325,10 @@ impl Config {
             t.end()?;
             out.logs.push(s);
         }
+        if let Some(file) = other {
+            // what is about how lines are read belongs in one place
+            return top.end().map(|_| out).map_err(|e| format!("{e} here, beside use. Put it in {file}"));
+        }
         for mut t in tables(top.take("proxies"), "proxies")? {
             let listen = t.number("listen", 0.0, 65535.0)?.ok_or_else(|| t.wrong("listen", "is missing"))? as u16;
             let to = t.text("to")?.ok_or_else(|| t.wrong("to", "is missing"))?;
@@ -298,8 +341,13 @@ impl Config {
             let skip = t.take("skip").and_then(Json::bool).unwrap_or(false);
             let from = t.text("from")?;
             let mut fixed = vec![];
-            for key in ["block", "to", "name", "kind", "method", "path", "type"] {
+            for key in ["block", "to", "name", "kind", "method", "path", "type", "error"] {
                 fixed.extend(t.text(key)?.map(|v| (key.to_string(), v)));
+            }
+            match t.take("status") {
+                Some(Json::Num(n)) if (100.0..600.0).contains(n) => fixed.push(("status".into(), n.to_string())),
+                Some(_) => return Err(t.wrong("status", "must be an HTTP status, such as 402. For a failure without one: error = 'why'")),
+                None => {}
             }
             t.end()?;
             out.rules.push(Rule { pattern, from, skip, fixed });
@@ -360,6 +408,31 @@ mod tests {
             assert!(Source::parse(bad, Path::new("")).is_err(), "{bad}");
         }
         assert!(Proxy::parse("8080=http://a:1").is_ok() && Proxy::parse("8080=https://a").is_err() && Proxy::parse("x=http://a").is_err());
+    }
+
+    #[test]
+    fn a_project_keeps_its_own_file_and_a_rule_can_fix_the_status() {
+        let dir = std::env::temp_dir().join(format!("architura-use-{}", std::process::id()));
+        let (project, system) = (dir.join("shop"), dir.join("systems/shop"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        let own = "name = 'Shop'\nadapter = 'python3 -u a.py'\n[[logs]]\nfrom = 'app.log'\n[[rules]]\nmatch = 'PAY declined'\nstatus = 402\nerror = 'declined'\n";
+        std::fs::write(project.join("architura.toml"), own).unwrap();
+        let pointer = system.join("architura.toml");
+        std::fs::write(&pointer, "name = 'My shop'\nuse = '../../shop/architura.toml'\n[[logs]]\nfrom = 'docker:db'\n").unwrap();
+        let c = Config::load(&pointer).unwrap();
+        assert_eq!((c.name.as_deref(), c.logs.len(), c.folder.as_deref()), (Some("My shop"), 2, Some(system.as_path())));
+        assert_eq!(c.logs[0].place, Place::File(project.join("app.log")));
+        assert!(matches!(&c.adapter, Some(Adapter::Program { dir, .. }) if *dir == project));
+        assert_eq!(c.files, [pointer.clone(), project.join("architura.toml")]);
+        assert_eq!(c.rules[0].fixed, [("error".to_string(), "declined".to_string()), ("status".into(), "402".into())]);
+        std::fs::write(&pointer, "use = '../../shop/architura.toml'\n[alias]\na = 'b'\n").unwrap();
+        assert!(Config::load(&pointer).err().unwrap().contains("Put it in ../../shop/architura.toml"));
+        std::fs::write(project.join("architura.toml"), "use = 'x.toml'\n").unwrap();
+        std::fs::write(&pointer, "use = '../../shop/architura.toml'\n").unwrap();
+        assert!(Config::load(&pointer).err().unwrap().contains("cannot use another"));
+        assert!(Config::parse("[[rules]]\nmatch = 'x'\nstatus = 'error'", Path::new("")).err().unwrap().contains("error = 'why'"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
