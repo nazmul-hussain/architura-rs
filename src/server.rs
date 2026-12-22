@@ -20,7 +20,7 @@ use crate::text::shipped;
 use crate::{inflate, otlp, sources, time};
 use std::collections::HashMap;
 use std::io::{self, BufReader, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -149,7 +149,7 @@ impl Server {
                 let web = me.clone();
                 std::thread::spawn(move || {
                     let _ = web.serve(&stream);
-                    let _ = stream.shutdown(Shutdown::Both);
+                    http::close(&stream);
                     web.connections.fetch_sub(1, Ordering::Relaxed);
                 });
             }

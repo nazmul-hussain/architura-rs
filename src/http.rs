@@ -236,6 +236,17 @@ pub fn encode(text: &str) -> String {
     text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// Closes a connection after the last answer. What the other side still sends is read and dropped:
+/// closing on it would reset the connection, and the answer could be lost with it.
+pub fn close(stream: &TcpStream) {
+    let start = std::time::Instant::now();
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let (mut from, mut part) = (stream, [0; 16 << 10]);
+    while start.elapsed() < Duration::from_secs(2) && from.read(&mut part).is_ok_and(|n| n > 0) {}
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,13 +2,14 @@
 //! unchanged and reports one step per request. Bodies are never looked at.
 
 use crate::config::Proxy;
-use crate::http::{Head, Url, answer, connect};
+use crate::http::{Head, Url, answer, close, connect};
 use crate::step::{Event, Step, random_hex, traceparent};
 use crate::understand::shape;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 pub type Out = Arc<dyn Fn(Step) + Send + Sync>;
@@ -115,7 +116,9 @@ fn pass(client: TcpStream, url: &Url, name: &str, out: &Out) -> io::Result<()> {
         Ok(up) => up,
         Err(e) => {
             end(step.error(why(&e)));
-            return answer(&mut to, 502, "text/plain", "", b"The service behind this proxy cannot be reached.\n", false);
+            answer(&mut to, 502, "text/plain", "", b"The service behind this proxy cannot be reached.\n", false)?;
+            close(&client);
+            return Ok(());
         }
     };
     up.set_read_timeout(None)?;
@@ -123,14 +126,21 @@ fn pass(client: TcpStream, url: &Url, name: &str, out: &Out) -> io::Result<()> {
     let more = format!("host: {}\r\ntraceparent: 00-{trace}-{id}-01\r\n{}", url.place(), if upgrade { "" } else { "connection: close\r\n" });
     let skip: &[&str] = if upgrade { &["host", "traceparent"] } else { &["host", "traceparent", "connection", "keep-alive"] };
     let gone = Arc::new(AtomicBool::new(false));
+    let (over, is_over) = channel::<()>();
+    let mut begun = false;
     let result = (|| -> io::Result<u16> {
         (&up).write_all(text(&head, skip, &more).as_bytes())?;
         // what the client sends goes on while the answer comes back; when it leaves, so does the request
         let (mut write, flag) = (up.try_clone()?, gone.clone());
         std::thread::spawn(move || {
-            let _ = copy(&mut from, &mut write, None);
-            flag.store(true, Ordering::Relaxed);
-            let _ = write.shutdown(Shutdown::Both);
+            let _over = over; // dropped at the end of this thread
+            if copy(&mut from, &mut write, None).is_ok() {
+                flag.store(true, Ordering::Relaxed);
+                let _ = write.shutdown(Shutdown::Both);
+            } else {
+                // the service wants no more. The client may still be sending, and has to get its answer
+                let _ = copy(&mut from, &mut io::sink(), None);
+            }
         });
         let mut back = BufReader::new(up.try_clone()?);
         loop {
@@ -145,6 +155,7 @@ fn pass(client: TcpStream, url: &Url, name: &str, out: &Out) -> io::Result<()> {
                 to.write_all(text(&answer, &[], "").as_bytes())?;
                 continue;
             }
+            begun = true;
             to.write_all(text(&answer, &["connection", "keep-alive"], "connection: close\r\n").as_bytes())?;
             copy_body(&answer, code, &method, &mut back, &mut to)?;
             return Ok(code);
@@ -156,11 +167,17 @@ fn pass(client: TcpStream, url: &Url, name: &str, out: &Out) -> io::Result<()> {
         Err(_) if gone.load(Ordering::Relaxed) => end(Step { status: Some("cancelled".into()), ..step }),
         Err(e) => {
             end(step.error(why(&e)));
-            let _ = answer(&mut to, 502, "text/plain", "", b"", false);
+            if !begun {
+                let _ = answer(&mut to, 502, "text/plain", "", b"", false);
+            }
         }
     }
     let _ = up.shutdown(Shutdown::Both);
-    client.shutdown(Shutdown::Both)
+    // as in http::close, but the thread above does the reading
+    let _ = client.shutdown(Shutdown::Write);
+    let _ = is_over.recv_timeout(Duration::from_secs(2));
+    let _ = client.shutdown(Shutdown::Both);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -175,6 +192,30 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn an_early_answer_reaches_a_client_that_is_still_sending() {
+        let service = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = format!("http://{}", service.local_addr().unwrap());
+        let (done, wait) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let (mut s, _) = service.accept().unwrap();
+            Head::read(&mut BufReader::new(s.try_clone().unwrap())).unwrap();
+            s.write_all(b"HTTP/1.1 413 Too Large\r\nContent-Length: 3\r\n\r\nbig").unwrap();
+            let _ = wait.recv();
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let port = open(&Proxy { listen: 0, to, name: None }, Arc::new(|_| {}), stop.clone()).unwrap();
+        let body = "x".repeat(6 << 20);
+        let answer = talk(port, &format!("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
+        assert!(answer.starts_with("HTTP/1.1 413") && answer.ends_with("big"), "{answer}");
+        // the same when nobody is behind the proxy
+        let port = open(&Proxy { listen: 0, to: "http://127.0.0.1:9".into(), name: None }, Arc::new(|_| {}), stop.clone()).unwrap();
+        let answer = talk(port, &format!("POST /up HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
+        assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+        stop.store(true, Ordering::Relaxed);
+        drop(done);
     }
 
     #[test]
