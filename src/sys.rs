@@ -33,10 +33,18 @@ pub fn run(program: &str, args: &[&str]) -> Result<String, String> {
 }
 
 /// A command line, run by the shell of this system.
+#[cfg(not(windows))]
 pub fn shell(line: &str) -> Command {
-    let (program, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-    let mut c = Command::new(program);
-    c.arg(flag).arg(line);
+    let mut c = Command::new("sh");
+    c.arg("-c").arg(line);
+    c
+}
+/// The same. `cmd` has rules of its own for quotes, so it gets the line as it is.
+#[cfg(windows)]
+pub fn shell(line: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut c = Command::new("cmd");
+    c.raw_arg(format!("/D /S /C \"{line}\""));
     c
 }
 

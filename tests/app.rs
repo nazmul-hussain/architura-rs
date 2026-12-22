@@ -136,7 +136,7 @@ fn accounts_systems_live_and_past_days() {
     assert_eq!(app.post("/api/systems/remove", r#"{"id":"my-api"}"#).0, 200);
     assert!(app.get("/s/my-api/api/state").0 == 404 && log.is_file());
     drop(app);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn piped_lines_and_the_program_that_names_its_steps() {
 
 #[test]
 fn an_adapter_program_reads_a_format_of_its_own() {
-    if Command::new("python3").arg("--version").output().is_err() {
+    if !Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()) {
         return;
     }
     let dir = folder("adapter");
@@ -183,7 +183,7 @@ fn an_adapter_program_reads_a_format_of_its_own() {
     let status: Vec<&str> = v.get("traces").unwrap().arr().iter().filter_map(|t| t.get("status")?.str()).collect();
     assert!(status.contains(&"failed"), "{status:?}");
     drop(app);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -203,5 +203,5 @@ fn commands_say_what_is_wrong() {
     std::fs::write(dir.join("steps.log"), "{\"v\":1,\"trace\":\"1\",\"step\":\"1\",\"block\":\"a\",\"name\":\"b\"}\n{\"v\":1,\"step\":3}\n").unwrap();
     println!("{}", run(&["check", "steps.log"]).1);
     assert!(!run(&["check", "steps.log"]).0);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }

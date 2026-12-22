@@ -317,13 +317,18 @@ pub fn follow(found: Found, from: From, out: Out, stop: Stop, ended: impl FnOnce
     });
 }
 
+/// Is there another file in the place of this one now?
 #[cfg(unix)]
-fn identity(m: &std::fs::Metadata) -> u64 {
-    std::os::unix::fs::MetadataExt::ino(m)
+fn replaced(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!((file.metadata(), std::fs::metadata(path)), (Ok(a), Ok(b)) if (a.dev(), a.ino()) != (b.dev(), b.ino()))
 }
+/// Windows gives a new file the birthday of the one it replaces. But a log only grows: one that is
+/// shorter than ours was, or longer than ours is, is another one.
 #[cfg(not(unix))]
-fn identity(m: &std::fs::Metadata) -> u64 {
-    m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)
+fn replaced(file: &File, path: &Path) -> bool {
+    let (before, there, after) = (file.metadata(), std::fs::metadata(path), file.metadata());
+    matches!((before, there, after), (Ok(a), Ok(b), Ok(c)) if b.len() < a.len() || b.len() > c.len() || a.created().ok() != b.created().ok())
 }
 
 fn follow_file(path: &Path, found: &Found, from: From, out: &Out, stop: &Stop) {
@@ -332,9 +337,9 @@ fn follow_file(path: &Path, found: &Found, from: From, out: &Out, stop: &Stop) {
         From::Byte(at) => (at, 0.0),
         From::Time(since) => (0, since),
     };
-    let mut open: Option<(File, u64)> = None;
+    let mut open: Option<File> = None;
     while !stop.over() {
-        if let Some((file, own)) = &mut open {
+        if let Some(file) = &mut open {
             // written anew in the same place
             if file.metadata().is_ok_and(|m| m.len() < at) {
                 at = 0;
@@ -346,12 +351,12 @@ fn follow_file(path: &Path, found: &Found, from: From, out: &Out, stop: &Stop) {
             })
             .unwrap_or(at);
             // renamed, and another file is in its place: the old one was just read to its end
-            if std::fs::metadata(path).is_ok_and(|m| identity(&m) != *own) {
+            if replaced(file, path) {
                 (open, at) = (None, 0);
                 continue;
             }
         } else if let Ok(file) = File::open(path) {
-            open = file.metadata().ok().map(|m| (file, identity(&m)));
+            open = Some(file);
             continue;
         }
         stop.sleep(FILE_EVERY);
@@ -449,7 +454,7 @@ mod tests {
         std::fs::write(&path, "x\n").unwrap(); // written anew, shorter
         assert_eq!(wait(5)[4..], ["x"]);
         stop.stop();
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

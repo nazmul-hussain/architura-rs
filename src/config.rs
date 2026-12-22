@@ -42,8 +42,11 @@ pub struct Source {
     pub headers: Vec<(String, String)>,
 }
 
-/// One word for the shell, whatever is in it. It cannot become an option of the program.
+/// One word for the shell of this machine, whatever is in it. It cannot become an option of the program.
 fn quoted(text: &str) -> Result<String, String> {
+    quoted_for(text, cfg!(windows))
+}
+fn quoted_for(text: &str, windows: bool) -> Result<String, String> {
     let safe = |c: char| c.is_ascii_alphanumeric() || "-_./:@=+,".contains(c);
     if text.starts_with('-') || text.is_empty() {
         return Err(format!("\"{text}\" names no place"));
@@ -51,10 +54,11 @@ fn quoted(text: &str) -> Result<String, String> {
     if text.chars().all(safe) {
         return Ok(text.into());
     }
-    if cfg!(windows) || text.contains(char::is_control) {
+    // cmd has no safe way to write these inside of quotes
+    if text.contains(char::is_control) || windows && (text.contains(['"', '%']) || text.ends_with('\\')) {
         return Err(format!("\"{text}\" has characters that cannot be used here"));
     }
-    Ok(format!("'{}'", text.replace('\'', r"'\''")))
+    Ok(if windows { format!("\"{text}\"") } else { format!("'{}'", text.replace('\'', r"'\''")) })
 }
 
 impl Source {
@@ -86,7 +90,7 @@ impl Source {
             "ssh" => {
                 let (host, path) = rest.split_once(':').filter(|(h, p)| !h.is_empty() && !p.is_empty()).ok_or("ssh wants ssh:host:/path/to/app.log")?;
                 named(path.trim_end_matches(".log"));
-                Place::Run(format!("ssh -o BatchMode=yes {} {}", quoted(host)?, quoted(&format!("tail -n 0 -F {}", quoted(path)?))?))
+                Place::Run(format!("ssh -o BatchMode=yes {} {}", quoted(host)?, quoted(&format!("tail -n 0 -F {}", quoted_for(path, false)?))?))
             }
             "loki" | "elastic" => {
                 if crate::http::Url::parse(rest).is_none() {
@@ -345,8 +349,11 @@ mod tests {
         assert_eq!(place("/var/log/a.log"), Place::File("/var/log/a.log".into()));
         assert_eq!(place("docker:api"), Place::Docker("api".into()));
         assert_eq!(place("k8s:prod:deploy/shop"), Place::Run("kubectl logs -f --tail=0 --all-containers --max-log-requests=50 -n prod deploy/shop".into()));
-        assert_eq!(place("ssh:me@web:/var/log/my app.log"), Place::Run(r"ssh -o BatchMode=yes me@web 'tail -n 0 -F '\''/var/log/my app.log'\'''".into()));
-        assert_eq!(place("journal:a;rm -rf /"), Place::Run("journalctl -f -n 0 -o cat -u 'a;rm -rf /'".into()));
+        let remote = if cfg!(windows) { r#"ssh -o BatchMode=yes me@web "tail -n 0 -F '/var/log/my app.log'""# } else { r"ssh -o BatchMode=yes me@web 'tail -n 0 -F '\''/var/log/my app.log'\'''" };
+        assert_eq!(place("ssh:me@web:/var/log/my app.log"), Place::Run(remote.into()));
+        assert_eq!(quoted_for("a;rm -rf /", false).unwrap(), "'a;rm -rf /'");
+        assert_eq!(quoted_for("a & del b", true).unwrap(), "\"a & del b\"");
+        assert!(["a\" & b", "a %PATH%", "a b\\", "a\nb"].iter().all(|t| quoted_for(t, true).is_err()));
         assert_eq!(place("loki:http://l:3100/"), Place::Loki("http://l:3100".into()));
         assert_eq!(Source::parse("k8s:deploy/shop", Path::new("")).unwrap().name.as_deref(), Some("shop"));
         for bad in ["docker:", "loki:l:3100", "ssh:web", "ssh:-oProxyCommand=x:/a", "k8s:--kubeconfig=x", "k8s:-x:pod", "journal:-x"] {
